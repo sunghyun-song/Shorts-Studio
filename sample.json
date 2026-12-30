@@ -1,0 +1,11 @@
+{
+  "startMs": 42000,
+  "endMs": 67000,
+  "title": "왜 여기서 멈췄을까?",
+  "template": "full-frame-v1",
+  "preset": {"brandText": "", "cta": "", "hashtags": [], "glossary": []},
+  "cues": [
+    {"startMs": 41000, "endMs": 44000, "text": "잠깐만요"},
+    {"startMs": 65000, "endMs": 70000, "text": "지금 들어갑니다!"}
+  ]
+}

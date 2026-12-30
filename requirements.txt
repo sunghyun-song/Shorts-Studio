@@ -1,0 +1,6 @@
+fastapi>=0.116
+uvicorn
+python-multipart
+pillow
+playwright
+httpx
