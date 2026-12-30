@@ -1,3 +1,10 @@
+import {
+  Panel,
+  Caption,
+  Soundtrack,
+  type Design,
+  type Library,
+} from "./Design";
 import { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { MantineProvider, Modal, Button } from "@mantine/core";
@@ -29,14 +36,20 @@ import "@mantine/core/styles.css";
 import "./style.css";
 import art from "./art.svg";
 
-type Cue = { startMs: number; endMs: number; text: string };
-type Preset = {
+export type Cue = {
+  emphasis?: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+};
+export type Preset = {
   brandText: string;
   cta: string;
   hashtags: string[];
   glossary: string[];
 };
-type Clip = Omit<Cue, "text"> & {
+type Clip = Omit<Cue, "text" | "emphasis"> & {
+  design?: Design;
   id: string;
   revision: number;
   title: string;
@@ -351,6 +364,17 @@ function Editor({
     mark(true);
     localStorage.setItem(key, JSON.stringify(next));
   }
+  const lib = useQuery<Library>({
+    queryKey: ["library"],
+    queryFn: () => api("library"),
+  });
+  const design = c.design ?? lib.data?.defaults;
+  const updateDesign = (patch: Partial<Design>) => {
+    if (design) change({ design: { ...design, ...patch } });
+  };
+  const zoom = design?.fit === "crop" ? design.zoom / 100 : 1;
+  const px = design?.fit === "crop" ? design.panX : 50;
+  const py = design?.fit === "crop" ? design.panY : 50;
   function preset(patch: Partial<Preset>) {
     change({ preset: { ...r, ...patch } });
   }
@@ -548,9 +572,68 @@ function Editor({
             <Smartphone />
             미리보기 <small>9:16 · 근사치</small>
           </h3>
-          <div className="phone">
-            <video muted playsInline ref={blur} src={url} />
-            <video muted playsInline ref={copy} src={url} />
+          {design && <Soundtrack s={design} player={player} a={a} b={b} />}
+          <div
+            className="phone"
+            style={
+              design?.background === "solid"
+                ? { background: design.color }
+                : design?.background === "image" && design.image
+                  ? {
+                      background:
+                        "url(/api/assets/" + design.image + ") center/cover",
+                    }
+                  : {}
+            }
+          >
+            <video
+              muted
+              playsInline
+              ref={blur}
+              src={url}
+              style={
+                design
+                  ? {
+                      visibility:
+                        design.background === "blur" ? "visible" : "hidden",
+                      filter:
+                        "blur(" + design.blur / 2.7 + "cqw) brightness(.6)",
+                    }
+                  : {}
+              }
+            />
+            <video
+              muted
+              playsInline
+              ref={copy}
+              src={url}
+              style={
+                design && design.fit !== "contain"
+                  ? {
+                      height: "100%",
+                      top: 0,
+                      objectFit: "cover",
+                      objectPosition: px + "% " + py + "%",
+                      transform: "scale(" + zoom + ")",
+                      transformOrigin: px + "% " + py + "%",
+                    }
+                  : {}
+              }
+            />
+            {design?.logo && (
+              <img
+                className="watermark"
+                src={"/api/assets/" + design.logo}
+                style={{
+                  maxWidth: design.logoSize + "cqw",
+                  maxHeight: design.logoSize + "cqw",
+                  left: design.logoX + "%",
+                  top: design.logoY + "%",
+                  transform:
+                    "translate(-" + design.logoX + "%,-" + design.logoY + "%)",
+                }}
+              />
+            )}
             <b>
               {title[0]}
               {title.length > 1 && (
@@ -560,7 +643,20 @@ function Editor({
                 </>
               )}
             </b>
-            {cue && <span>{cue.text}</span>}
+            {design && (cue || tab === "스타일") && (
+              <Caption
+                s={design}
+                set={updateDesign}
+                cue={
+                  cue ?? {
+                    startMs: -1,
+                    endMs: 0,
+                    text: "자막 미리보기",
+                    emphasis: "자막",
+                  }
+                }
+              />
+            )}
             <small>{r.brandText}</small>
           </div>
           <button
@@ -590,7 +686,16 @@ function Editor({
             클립 설정
           </h3>
           <nav>
-            {["제목", "자막", "브랜드", "작업"].map((t) => (
+            {[
+              "제목",
+              "자막",
+              "스타일",
+              "화면",
+              "음악",
+              "브랜드",
+              "템플릿",
+              "작업",
+            ].map((t) => (
               <button
                 className={tab === t ? "active" : ""}
                 key={t}
@@ -600,6 +705,19 @@ function Editor({
               </button>
             ))}
           </nav>
+          {lib.error && <p>보관함 연결 실패 · 서버를 다시 시작하세요.</p>}
+          {design && lib.data && (
+            <Panel
+              tab={tab}
+              library={lib.data}
+              s={design}
+              set={updateDesign}
+              preset={r}
+              api={api}
+              refresh={lib.refetch}
+              apply={(t) => change({ design: t.design, preset: t.preset })}
+            />
+          )}
           {tab === "제목" && (
             <>
               {field("영상 제목", c.title, (title) => change({ title }))}
@@ -715,6 +833,9 @@ function Editor({
                       {num("종료", x.endMs, (endMs) => patch({ endMs }))}
                     </div>
                     {field("본문", x.text, (text) => patch({ text }))}
+                    {field("강조할 단어", x.emphasis ?? "", (emphasis) =>
+                      patch({ emphasis }),
+                    )}
                     {r.glossary.filter(Boolean).map((t, k) => (
                       <button
                         key={k}

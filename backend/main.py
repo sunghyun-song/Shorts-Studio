@@ -6,7 +6,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing import Literal
-from pydantic import BaseModel, StrictInt
+from pydantic import BaseModel, StrictInt, Field
+from .media.design import Design, validate, asset, upload_asset, fonts
 from .media.probe import probe, ff
 from .media.render import render
 from .media.subtitles import font, ass
@@ -68,7 +69,7 @@ def save(table, obj):
         return obj
 
 
-for table in ["projects", "clips", "jobs"]:
+for table in ["projects", "clips", "jobs", "assets", "themes"]:
     db.execute(f"create table if not exists {table}(id text primary key,body text)")
 active = ("queued", "running")
 for j in items("jobs"):
@@ -183,6 +184,7 @@ def delete(id: str):
 
 
 class Cue(BaseModel):
+    emphasis: str = ""
     startMs: StrictInt
     endMs: StrictInt
     text: str
@@ -196,6 +198,7 @@ class Preset(BaseModel):
 
 
 class Edit(BaseModel):
+    design: Design = Design()
     revision: int = 1
     startMs: StrictInt = 0
     endMs: StrictInt
@@ -236,6 +239,7 @@ def edit(id: str, data: Edit):
             )
         d = data.model_dump()
         try:
+            validate(data.design)
             ass(d, timeline(d, project(c["projectId"])["durationMs"]))
         except ValueError as e:
             raise HTTPException(422, str(e))
@@ -362,6 +366,80 @@ def subtitles(id: str):
     return Response(
         srt(timeline(c, project(c["projectId"])["durationMs"])), media_type="text/plain"
     )
+
+
+class Theme(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    channel: str = Field(default="", max_length=80)
+    design: Design
+    preset: Preset
+
+
+@app.get("/api/library")
+def library():
+    return dict(
+        defaults=Design().model_dump(),
+        assets=items("assets"),
+        themes=items("themes"),
+        fonts=[name for name, path in fonts.items() if path.exists()],
+    )
+
+
+@app.post("/api/assets")
+def add_asset(file: UploadFile):
+    try:
+        return save("assets", upload_asset(file))
+    except Exception as exc:
+        raise HTTPException(
+            422,
+            "파일을 읽지 못했습니다. MP3, WAV, PNG, JPG, TTF, OTF 형식을 확인하세요.",
+        ) from exc
+
+
+@app.get("/api/assets/{id}")
+def read_asset(id: str):
+    entry = get("assets", id)
+    return FileResponse(asset(id, entry["kind"]))
+
+
+@app.post("/api/themes")
+def add_theme(data: Theme):
+    try:
+        validate(data.design)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    with lock:
+        return save("themes", dict(id=uid(), **data.model_dump()))
+
+
+@app.put("/api/themes/{id}")
+def update_theme(id: str, data: Theme):
+    try:
+        validate(data.design)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    with lock:
+        get("themes", id)
+        return save("themes", dict(id=id, **data.model_dump()))
+
+
+@app.delete("/api/library/{id}")
+def remove_item(id: str):
+    with lock:
+        if any(t["id"] == id for t in items("themes")):
+            db.execute("delete from themes where id=?", (id,))
+            return
+        entry = get("assets", id)
+        for table in ["themes", "clips", "jobs"]:
+            for obj in items(table):
+                if table == "jobs" and obj["status"] not in active:
+                    continue
+                if id in obj.get("snapshotJson", obj).get("design", {}).values():
+                    raise HTTPException(
+                        409, "클립, 템플릿 또는 작업에서 사용 중인 소재입니다."
+                    )
+        asset(id, entry["kind"]).unlink()
+        db.execute("delete from assets where id=?", (id,))
 
 
 if Path("frontend/dist").exists():
